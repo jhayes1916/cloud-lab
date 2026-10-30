@@ -1,0 +1,16 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan
+plan.txt
+crash.log
+# Keep .terraform.lock.hcl committed (it pins provider versions)
+
+# Build output from deploy-site
+_build/
+
+# OS
+.DS_Store

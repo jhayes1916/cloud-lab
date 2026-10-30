@@ -1,0 +1,93 @@
+# Terraform for infra/site
+#   Pull request -> fmt, validate, plan, and post the plan as a PR comment
+#   Merge to main -> apply that same plan
+name: infra-site
+
+on:
+  pull_request:
+    paths:
+      - "infra/site/**"
+      - ".github/workflows/infra-site.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/site/**"
+      - ".github/workflows/infra-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write # to comment the plan
+
+# Never run two applies against the same state at once.
+concurrency:
+  group: infra-site
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    # The webhook ignores forks and Dependabot, so skip them instead of leaving
+    # the job waiting for a runner. The webhook filter is the security control.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]')
+    # Runs on the CodeBuild project from infra/bootstrap, which provides AWS credentials.
+    runs-on: codebuild-cloud-lab-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: infra/site
+    env:
+      AWS_REGION: us-east-2
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_domain_name: ${{ vars.DOMAIN_NAME }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - name: Format check
+        run: terraform fmt -check -recursive -diff
+
+      - name: Init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: Validate
+        run: terraform validate -no-color
+
+      - name: Plan
+        run: |
+          terraform plan -input=false -no-color -out=tfplan | tee plan.txt
+
+      - name: Comment plan on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync('infra/site/plan.txt', 'utf8');
+            const max = 60000;
+            if (plan.length > max) plan = plan.slice(-max) + '\n…(truncated, see the workflow log)';
+            const body = [
+              '### Terraform plan: `infra/site`',
+              '<details><summary>Show plan</summary>',
+              '',
+              '```',
+              plan,
+              '```',
+              '</details>',
+            ].join('\n');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+      - name: Apply
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: terraform apply -input=false -no-color tfplan

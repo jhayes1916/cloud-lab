@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars.
+github_owner   = "jhayes1916"
+github_repo    = "cloud-lab"
+github_user_id = "281280636"

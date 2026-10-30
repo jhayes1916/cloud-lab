@@ -1,0 +1,14 @@
+# Opens PRs when GitHub Actions or the Terraform AWS provider have new versions.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+
+  - package-ecosystem: terraform
+    directories:
+      - /infra/bootstrap
+      - /infra/site
+    schedule:
+      interval: monthly

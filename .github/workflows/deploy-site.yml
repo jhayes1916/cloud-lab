@@ -1,0 +1,55 @@
+# Publishes ./site to S3 and clears the CloudFront cache.
+# Stamps the commit and deploy time into the page so you can see exactly
+# which build is live.
+name: deploy-site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/deploy-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # Runs on the CodeBuild project from infra/bootstrap, which provides AWS credentials.
+    runs-on: codebuild-cloud-lab-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      AWS_REGION: us-east-2
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          rm -rf _build && mkdir _build
+          cp -R site/. _build/
+          short_sha="${GITHUB_SHA::7}"
+          commit_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
+          deployed_at="$(date -u +%Y-%m-%dT%H:%MZ)"
+          sed -i \
+            -e "s|__COMMIT__|${short_sha}|g" \
+            -e "s|__COMMIT_URL__|${commit_url}|g" \
+            -e "s|__DEPLOYED_AT__|${deployed_at}|g" \
+            _build/index.html
+
+      - name: Upload to S3
+        run: aws s3 sync _build/ "s3://${{ vars.SITE_BUCKET }}" --delete --no-progress
+
+      - name: Invalidate CloudFront cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ vars.CF_DISTRIBUTION_ID }}" \
+            --paths "/*" \
+            --query 'Invalidation.Id' --output text
